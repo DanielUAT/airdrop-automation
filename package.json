@@ -1,0 +1,15 @@
+{
+  "name": "airdrop-automation",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "init:db": "node src/runs/init_db.js",
+    "discovery:hourly": "node src/runs/hourly_discovery.js",
+    "plan:daily": "node src/runs/daily.js",
+    "worker": "node src/queue/worker.js",
+    "gas:hydrate": "node src/runs/gas_hydrate.js",
+    "export:csv": "node src/runs/export_csv.js",
+    "pins": "node scripts/pin_domains.js"
+  }
+}
