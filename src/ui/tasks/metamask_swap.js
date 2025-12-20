@@ -1,62 +1,92 @@
-import { chromium } from "@playwright/test";
+// src/ui/tasks/metamask_swap.js
+// MetaMask Portfolio Swap task (manual-confirm friendly, no private keys)
+
 import { config } from "../../config.js";
-import { SITES } from "../sites.js";
-import { MMSWAP } from "../selectors/metamask_portfolio_swap.js";
+import { logger } from "../../logger.js";
 import {
   assertKillSwitch,
-  attachContextGuards,
-  assertAllowlistedAndPinnedUrl
+  assertAllowlistedAndPinnedUrl,
+  waitForMetaMaskPopup,
+  handleMetaMaskConfirmation
 } from "../../security/safety.js";
-import { logger } from "../../logger.js";
+import { launchChromeWithProfile } from "../launch.js";
+import { SITES } from "../sites.js";
 
-// Helper: click “close” if a modal/banner is blocking things (safe, optional)
-async function tryCloseModals(page) {
-  for (const sel of MMSWAP.closeModalButtons) {
+/**
+ * Find the USD amount input on MetaMask Portfolio Swap.
+ * Uses accessibility-first selectors, then safe fallbacks.
+ */
+async function findSwapAmountInput(page) {
+  // Most stable: ARIA-labeled textbox/spinbutton
+  const roleCandidates = [
+    page.getByRole("textbox", { name: /you pay|amount|pay/i }).first(),
+    page.getByRole("spinbutton", { name: /you pay|amount|pay/i }).first()
+  ];
+
+  for (const loc of roleCandidates) {
     try {
-      if (sel.role) {
-        const btn = page.getByRole(sel.role, { name: sel.name });
-        if (await btn.count()) await btn.first().click({ timeout: 1500 });
-      } else if (sel.css) {
-        const btn = page.locator(sel.css);
-        if (await btn.count()) await btn.first().click({ timeout: 1500 });
-      }
-    } catch {
-      // ignore
-    }
+      if (await loc.count() && await loc.isVisible()) return loc;
+    } catch {}
   }
-}
 
-// Helper: attempt to locate the best amount input
-async function findAmountInput(page) {
-  for (const c of MMSWAP.amountInputCandidates) {
-    const loc = page.locator(c.css);
-    const count = await loc.count();
-    if (count === 0) continue;
+  // Fallbacks: common decimal inputs
+  const cssCandidates = [
+    '[data-testid*="amount"] input',
+    '[data-testid*="from"] input',
+    'input[inputmode="decimal"]',
+    'input[type="text"][inputmode="decimal"]',
+    'input[placeholder="0"]',
+    'input[placeholder*="0"]',
+    'input[type="number"]',
+    'input[type="text"]'
+  ];
 
-    // Prefer the first visible/interactive one
-    for (let i = 0; i < Math.min(count, 5); i++) {
-      const el = loc.nth(i);
-      try {
-        if (await el.isVisible()) return el;
-      } catch {}
-    }
+  for (const sel of cssCandidates) {
+    const loc = page.locator(sel).first();
+    try {
+      if (await loc.count() && await loc.isVisible()) return loc;
+    } catch {}
   }
+
   throw new Error("Could not find amount input on MetaMask Portfolio Swap page.");
 }
 
-// Helper: check wallet is connected. If not, click Connect and stop (manual step)
-async function ensureConnected(page) {
-  const connect = page.getByRole("button", { name: /connect/i });
-  if (await connect.count()) {
-    // If button is visible, likely not connected
-    if (await connect.first().isVisible()) {
-      logger.info("Wallet appears disconnected. Clicking Connect (you may need to approve connection).");
-      await connect.first().click({ timeout: 8000 });
+/**
+ * Ensure we are on the Swap screen (Portfolio can open on other tabs).
+ */
+async function ensureSwapView(page) {
+  // If already on a /swap route, do nothing
+  try {
+    const u = new URL(page.url());
+    if (u.pathname.toLowerCase().includes("swap")) return;
+  } catch {}
 
-      // At this point, MetaMask connection prompt may appear or a wallet picker.
-      // We keep it manual: pause briefly.
-      await page.waitForTimeout(15000);
+  // Click the Swap nav item if present
+  const swapLink = page.getByRole("link", { name: /^swap$/i }).first();
+  if (await swapLink.count()) {
+    await swapLink.click({ timeout: 15000 }).catch(() => {});
+    await page.waitForTimeout(1500);
+  }
+}
+
+/**
+ * Connect wallet if Portfolio shows a Connect button.
+ * Manual confirm: leaves time for you to approve in MetaMask.
+ */
+async function connectWalletIfNeeded(page) {
+  const connectBtn = page.getByRole("button", { name: /connect wallet|connect/i }).first();
+  if (await connectBtn.count() && await connectBtn.isVisible()) {
+    await connectBtn.click({ timeout: 15000 }).catch(() => {});
+
+    // Wallet picker modal may appear
+    const mmChoice = page.getByRole("button", { name: /metamask/i }).first();
+    if (await mmChoice.count() && await mmChoice.isVisible()) {
+      await mmChoice.click({ timeout: 15000 }).catch(() => {});
     }
+
+    // Manual approval time window
+    await page.bringToFront();
+    await page.waitForTimeout(12000);
   }
 }
 
@@ -65,99 +95,64 @@ export async function runMetaMaskSwap(payload) {
 
   const usd = Number(payload.usd || 0);
   if (!usd || usd <= 0) throw new Error("Swap payload.usd must be > 0");
-  if (usd > config.MAX_TX_USD) {
-    throw new Error(`Swap amount exceeds MAX_TX_USD (${usd} > ${config.MAX_TX_USD})`);
-  }
+  if (usd > config.MAX_TX_USD) throw new Error("Swap amount exceeds MAX_TX_USD");
 
- const context = await chromium.launchPersistentContext(config.BROWSER_PROFILE_DIR, {
-  headless: config.HEADLESS,
-  channel: "chrome",
-  args: [
-    "--disable-blink-features=AutomationControlled"
-  ]
-});
+  const context = await launchChromeWithProfile();
 
-  attachContextGuards(context);
+  try {
+    const page = await context.newPage();
 
-  const page = await context.newPage();
+    // Safety: allowlist + (optional) TLS pin check
+    // Use your SITES constant if it points to Portfolio Swap; otherwise default to Portfolio root.
+    const targetUrl = SITES?.metamaskSwap || "https://portfolio.metamask.io";
+    await assertAllowlistedAndPinnedUrl(targetUrl);
 
-  // Safety: allowlist + optional TLS pin
-  await assertAllowlistedAndPinnedUrl(SITES.metamaskSwap);
+    await page.goto(targetUrl, { waitUntil: "domcontentloaded" });
 
-  // Use domcontentloaded so we can start interacting sooner
-  await page.goto(SITES.metamaskSwap, { waitUntil: "domcontentloaded" });
-  await page.pause();
+    // Portfolio sometimes lands on a non-swap screen
+    await ensureSwapView(page);
 
+    // Ensure wallet is connected (manual-friendly)
+    await connectWalletIfNeeded(page);
 
-  // Give the app a moment to hydrate UI
-  await page.waitForTimeout(2500);
+    // Verify we’re at least on Portfolio
+    logger.info(`MetaMask Portfolio loaded: ${page.url()}`);
 
-  // Close any “what’s new” / banners if they appear
-  await tryCloseModals(page);
+    // Find and fill amount
+    const amountInput = await findSwapAmountInput(page);
 
-  // Ensure wallet connected (manual if needed)
-  await ensureConnected(page);
+    await amountInput.click({ timeout: 15000 });
+    await amountInput.fill("");
+    await amountInput.type(String(usd), { delay: 30 });
+    await page.keyboard.press("Tab");
+    await page.waitForTimeout(1000);
 
-  // Find the amount input safely
-  const amountInput = await findAmountInput(page);
-
-  // Clear + type value
-  await amountInput.click({ timeout: 8000 });
-  await amountInput.fill(""); // clear
-  await amountInput.type(String(usd), { delay: 25 });
-
-  // Some UIs require blur to update quote
-  await page.keyboard.press("Tab");
-  await page.waitForTimeout(1500);
-
-  // Prefer "Review swap" if present; otherwise "Swap"
-  const reviewBtn = page.getByRole("button", { name: /review swap|review/i });
-  const swapBtn = page.getByRole("button", { name: /^swap$/i });
-
-  // Only click if enabled
-  if (await reviewBtn.count()) {
-    const b = reviewBtn.first();
-    const disabled = await b.isDisabled().catch(() => false);
-    if (disabled) throw new Error("Review Swap button is disabled (check liquidity / token selection).");
-    await b.click({ timeout: 15000 });
-  } else {
-    const b = swapBtn.first();
-    const disabled = await b.isDisabled().catch(() => false);
-    if (disabled) throw new Error("Swap button is disabled (check liquidity / token selection).");
-    await b.click({ timeout: 15000 });
-  }
-
-  // Manual-confirm workflow:
-  // MetaMask popup appears; for safety we *do not* auto click confirm.
-  // Bring the page forward and wait for you to confirm in MetaMask.
-  logger.info("Swap submitted. Please CONFIRM in MetaMask popup (manual confirm). Waiting 60 seconds...");
-  await page.bringToFront();
-  await page.waitForTimeout(60000);
-
-  // Attempt to capture tx hash from any explorer link shown after submission
-  let txHash = null;
-  let txUrl = null;
-
-  for (const linkSel of MMSWAP.explorerTxLink) {
-    const link = page.locator(linkSel).first();
-    if (await link.count()) {
-      const href = await link.getAttribute("href");
-      if (href) {
-        txUrl = href;
-        const m = href.match(/\/tx\/(0x[a-fA-F0-9]{64})/);
-        if (m) txHash = m[1];
-      }
-      break;
+    // Click Review / Swap (text varies)
+    const reviewOrSwap = page.getByRole("button", { name: /review|swap/i }).first();
+    if (!(await reviewOrSwap.count())) {
+      throw new Error("Could not find Review/Swap button on MetaMask Portfolio.");
     }
+
+    await reviewOrSwap.click({ timeout: 15000 });
+
+    // MetaMask confirm popup
+    const mm = await waitForMetaMaskPopup(context, 30000);
+    await handleMetaMaskConfirmation(mm);
+
+    logger.info(`MetaMask swap initiated for ~$${usd}.`);
+
+    // Give the UI time to update (optional)
+    await page.waitForTimeout(5000);
+
+    // TODO: capture tx hash if Portfolio surfaces an explorer link (optional)
+    return {
+      chain: payload.chain || "Ethereum",
+      protocol: "MetaMask Portfolio",
+      action: "Swap",
+      txHashes: [],
+      txUrls: []
+    };
+  } finally {
+    await context.close().catch(() => {});
   }
-
-  await context.close();
-
-  return {
-    chain: payload.chain || "Ethereum",
-    protocol: "MetaMask Portfolio",
-    action: "Swap",
-    txHashes: txHash ? [txHash] : [],
-    txUrls: txUrl ? [txUrl] : []
-  };
 }

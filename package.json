@@ -11,5 +11,11 @@
     "gas:hydrate": "node src/runs/gas_hydrate.js",
     "export:csv": "node src/runs/export_csv.js",
     "pins": "node scripts/pin_domains.js"
+  },
+  "dependencies": {
+    "@playwright/test": "^1.57.0",
+    "better-sqlite3": "^12.5.0",
+    "dotenv": "^17.2.3",
+    "winston": "^3.19.0"
   }
 }

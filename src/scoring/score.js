@@ -17,7 +17,7 @@ export function scoreFinding({ title, summary, url }) {
   }
 
   // Prefer known official domains (expand as you like)
-  if (/(metamask\.io|opensea\.io|abstract\.xyz|asterdex\.com)/.test(url)) {
+  if (/(metamask\.io|opensea\.io|abs\.xyz|asterdex\.com)/.test(url)) {
     score += 20; reasons.push("+official_domain");
   }
 

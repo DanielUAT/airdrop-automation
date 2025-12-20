@@ -1,15 +1,23 @@
 import { nextQueuedIntent, setIntentStatus, insertTradeLog } from "../db/index.js";
 import { logger } from "../logger.js";
 import { runMetaMaskSwap } from "../ui/tasks/metamask_swap.js";
-import { runMetaMaskPerps } from "../ui/tasks/metamask_perps.js";
+// import { runMetaMaskPerps } from "../ui/tasks/metamask_perps.js";
 import { runAbstractBridge } from "../ui/tasks/abstract_bridge.js";
 import { runOpenSeaRewards } from "../ui/tasks/opensea_rewards.js";
 
+console.log("Worker Started", new Date().toISOString());
+
 const handlers = {
   metamask_swap: runMetaMaskSwap,
-  metamask_perps: runMetaMaskPerps,
+ // metamask_perps: runMetaMaskPerps,
   abstract_bridge: runAbstractBridge,
   opensea_rewards: runOpenSeaRewards,
+
+    // Perps disabled: skip safely if any old intent exists in DB
+  metamask_perps: async (payload) => {
+    logger.info(`Skipping perps intent (disabled by region): ${JSON.stringify(payload)}`);
+    return { chain: payload.chain || "Ethereum", protocol: "MetaMask", action: "PerpsSkipped", txHashes: [] };
+  },
   review_opportunity: async (_payload) => {
     logger.info(`REVIEW REQUIRED: ${JSON.stringify(_payload)}`);
     return { chain:"", protocol:"", action:"Review", txHashes: [] };

@@ -3,6 +3,7 @@ import { config } from "../../config.js";
 import { SITES } from "../sites.js";
 import { assertKillSwitch, attachContextGuards, assertAllowlistedAndPinnedUrl } from "../../security/safety.js";
 import { logger } from "../../logger.js";
+import { launchChromeWithProfile } from "../launch.js";
 
 export async function runOpenSeaRewards(payload) {
   assertKillSwitch();
@@ -11,13 +12,8 @@ export async function runOpenSeaRewards(payload) {
     throw new Error("OpenSea spend exceeds MAX_TX_USD");
   }
 
-const context = await chromium.launchPersistentContext(config.BROWSER_PROFILE_DIR, {
-  headless: config.HEADLESS,
-  channel: "chrome",
-  args: [
-    "--disable-blink-features=AutomationControlled"
-  ]
-});
+
+const context = await launchChromeWithProfile();
 
   attachContextGuards(context);
 
