@@ -15,8 +15,8 @@ const day = new Date().getDay(); // 0 Sun..6 Sat
 // Core daily intents
  
 queueIntent("metamask_swap",   { walletId: "W1", usd: 150, chain: "Ethereum" }, todayAt(10, 10));
-queueIntent("abstract_bridge", { walletId: "W1", usd: 40,  chain: "Ethereum" }, todayAt(12, 15));
-queueIntent("opensea_rewards", { walletId: "W1", maxSpendUsd: 40, chain: "Ethereum" }, todayAt(14, 10));
+//queueIntent("abstract_bridge", { walletId: "W1", usd: 40,  chain: "Ethereum" }, todayAt(12, 15));
+//queueIntent("opensea_rewards", { walletId: "W1", maxSpendUsd: 40, chain: "Ethereum" }, todayAt(14, 10));
 
 
 

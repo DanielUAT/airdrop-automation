@@ -50,29 +50,31 @@ async function ensureOnAbsNativeBridge(page, targetUrl) {
  * Connect wallet if needed (manual confirm friendly).
  * IMPORTANT: never click “Install/Download”.
  */
-async function connectWalletIfNeeded(page) {
-  // Don’t click install/download buttons
+async function connectWalletIfNeeded(page, context) {
   const installBtn = page.getByRole("button", { name: /install|download|get metamask/i }).first();
   if (await installBtn.count()) {
     logger.info("Install/Download MetaMask button detected — not clicking it.");
   }
 
-  // Try common connect labels
   const connectBtn = page.getByRole("button", { name: /connect wallet|connect/i }).first();
   if (await connectBtn.count() && await connectBtn.isVisible()) {
     await connectBtn.click({ timeout: 15000 }).catch(() => {});
 
-    // Wallet picker modal may appear
     const mmChoice = page.getByRole("button", { name: /metamask/i }).first();
     if (await mmChoice.count() && await mmChoice.isVisible()) {
       await mmChoice.click({ timeout: 15000 }).catch(() => {});
     }
 
-    // Give time for MetaMask popup + manual approval
-    await page.bringToFront();
-    await page.waitForTimeout(12000);
+    // Handle MetaMask connect popup if it appears
+    try {
+      const mm = await waitForMetaMaskPopup(context, 15000);
+      await handleMetaMaskConfirmation(mm);
+    } catch {}
+
+    await page.waitForTimeout(1500);
   }
 }
+
 
 /**
  * Find the bridge amount input (robust fallbacks).
@@ -155,14 +157,14 @@ export async function runAbstractBridge(payload) {
     await assertAllowlistedAndPinnedUrl(targetUrl);
 
     await page.goto(targetUrl, { waitUntil: "domcontentloaded" });
-await page.pause();
+
     // Guard against same-tab redirects to install pages / wrong hosts
     await ensureOnAbsNativeBridge(page, targetUrl);
 
     logger.info(`ABS native bridge opened for ~$${usd}. URL=${page.url()}`);
 
     // Ensure wallet is connected (manual-friendly)
-    await connectWalletIfNeeded(page);
+    await connectWalletIfNeeded(page, context);
 
     // Fill amount
     const amountInput = await findBridgeAmountInput(page);
